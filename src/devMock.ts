@@ -91,6 +91,8 @@ export function mockInvoke(command: string, args: Record<string, unknown>): unkn
       return Boolean(args.enabled);
     case "read_logo_data_url":
       return DEMO_LOGO_URL;
+    case "ensure_default_logo":
+      return "demo";
     case "save_and_apply_wallpaper":
       return MOCK_APPLY_RESULT;
     case "quick_switch_now":

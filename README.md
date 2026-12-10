@@ -1,4 +1,4 @@
-# 每日壁纸 Welleast · v1.0.1
+# 每日壁纸 Welleast · v1.0.2
 
 上游数据源参考 [niumoo/bing-wallpaper](https://github.com/niumoo/bing-wallpaper)：按日期归档必应每日 4K 壁纸的标题、版权说明与原图地址。
 客户端由旧的 C# WinForms（`../WE-BING桌面壁纸`）迁移为 **Tauri 2 + React + TypeScript + Tailwind CSS + Rust**。
@@ -6,6 +6,18 @@
 当前状态：**可编译、可运行**。前端通过 `tsc --noEmit` 与 `vite build`，Rust 侧通过 `cargo check --all-targets` 与 `cargo build --release`，已产出单文件可执行程序 `welleast-wallpaper.exe`（前端资源编译期嵌入，无需附带 `dist`）。
 
 > 已知限制：界面在 WebView2 中的实际渲染、以及「保存并生效」对桌面/锁屏的落地，尚未在作者环境中做过 GUI 验收（自动化会话桌面不可渲染，WebView2 在该会话内启动即崩溃）。需要在本机双击 exe 实测。
+
+## 功能
+
+- **壁纸浏览**：拉取必应每日壁纸归档，「更早一张 / 较新一张 / 回到今日」+ 日期选择
+- **画布预览**：LOGO 拖拽定位、角柄缩放、安全区遮罩、中央辅助线，比例与最终合成一致
+- **水印合成**：按归一化比例叠加到原图，输出 JPEG
+- **一键生效**：设为 Windows 桌面壁纸，可选同时设置锁屏
+- **内置默认水印**：未自选 LOGO 时自动使用编译期嵌入的 `DefaultLogo.png`，首次运行释放到数据目录
+- **自动更新**：启动 20 秒后检查一次，之后每 30 分钟检查；仅当上游出现比 `last_applied_date` 更新的壁纸才重新合成，无新图时只有一次清单请求
+- **系统托盘**：打开主界面 / 立即切换壁纸 / 退出；关闭窗口最小化到托盘
+- **开机自启**：写入 HKCU Run
+- **三级数据回退**：远端清单 → 本地缓存 → 内置降级数据
 
 ---
 
@@ -93,7 +105,12 @@ logoW = width_ratio * W，logoH 按 LOGO 原图宽高比推导
 
 前置：Node 18+、Rust 1.77+（`rustup`）、Windows 上还需要 MSVC Build Tools 与 WebView2（Win10/11 自带）。
 
-**直接运行（推荐）**：下载 Release 里的 `welleast-wallpaper.exe` 双击即可，无需安装依赖。关闭按钮收进系统托盘，右键托盘图标可「打开主界面 / 立即切换壁纸 / 退出」。
+**直接运行（推荐）**：Release 里有两个资产——
+
+- `WeWallpaper_1.0.2_x64-setup.exe`：NSIS 安装包，带安装/卸载、开始菜单快捷方式，推荐用这个
+- `welleast-wallpaper.exe`：免安装单文件，双击即用
+
+两者都无需额外依赖（Win10/11 自带 WebView2）。关闭按钮收进系统托盘，右键托盘图标可「打开主界面 / 立即切换壁纸 / 退出」。
 
 从源码构建：
 
@@ -119,13 +136,12 @@ cd src-tauri && cargo build --release
 | 位置 | 现状 | 说明 |
 |---|---|---|
 | `fetcher.rs::parse_archive_index` | 直接返回错误 | 预留解析 niumoo/bing-wallpaper 的 Markdown 归档索引，需补表格切分与相对路径转绝对 URL |
-| `lib.rs` 定时调度 | TODO 注释 | 「登录后自动更新」的定时任务（tokio interval + `quick_switch`）未接入；状态与托盘改为 `build()` 后显式初始化（Tauri 2.13 的 `.setup()` 钩子在本项目从未被调用） |
-| `AppSettings::auto_update` | 仅持久化 | 前端开关能存能读，但没有真正触发更新的定时器 |
+| `lib.rs` 定时调度 | 已接入 | 启动 20s 后首检 + 每 30 分钟一轮；`auto_update` 关闭时整轮跳过。状态与托盘改为 `build()` 后显式初始化（Tauri 2.13 的 `.setup()` 钩子在本项目从未被调用） |
+| `AppSettings::auto_update` | 已生效 | 开关持久化，并由 `spawn_auto_update` 循环实时读取 |
 | `win_wallpaper.rs` 锁屏 | PowerShell + WinRT | 沿用旧客户端验证过的方案，属于 best-effort，需在目标机实测 |
 | 非 Windows 分支 | stub + `log::warn!` | 保证 `cargo check` 跨平台通过，不做真实设置 |
 | `autostart.rs` | 写 `HKCU\...\Run` | `tauri dev` 下写入的是 `target\debug\*.exe`，正式发布前应改为安装后路径或换 `tauri-plugin-autostart` |
-| 日志 | `log` 无后端 | 未接 `tauri-plugin-log`，`log::warn!` 目前不落地 |
-| LOGO 默认图 | 待接 | 旧客户端内嵌 `DefaultLogo.png`，这里目前要求用户自选 |
+| 日志 | `log` 无后端 | 未接 `tauri-plugin-log`，`log::warn!` 与 `eprintln!` 目前不落地文件 |
 | 多显示器/DPI | 未处理 | 合成按原图分辨率，跨屏与缩放场景需要再补 |
 
 ## 联调步骤建议

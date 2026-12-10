@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WeWallpaper",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "identifier": "com.welleast.wallpaper",
   "build": {
     "beforeDevCommand": "npm run dev",

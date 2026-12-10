@@ -1,6 +1,6 @@
 [package]
 name = "welleast-wallpaper"
-version = "1.0.1"
+version = "1.0.2"
 description = "每日壁纸 Welleast — Tauri 2 桌面壁纸客户端"
 authors = ["imSoHot"]
 edition = "2021"

@@ -21,6 +21,7 @@ pub fn run() {
             commands::quick_switch_now,
             commands::set_auto_start,
             commands::get_auto_start,
+            commands::ensure_default_logo,
             commands::read_logo_data_url,
             commands::load_settings,
             commands::save_settings,
@@ -47,11 +48,38 @@ pub fn run() {
         eprintln!("状态/托盘初始化失败：{err}");
     }
 
-    // TODO(step-3): 「登录后自动更新」调度。计划用 tokio interval
-    // （每 15 分钟）读取 AppSettings::auto_update 与 catalog_url，
-    // 命中时调用 commands::quick_switch(app.handle())。
+    spawn_auto_update(app.handle().clone());
 
     app.run(|_, _| {});
+}
+
+/// 自动更新：启动 20 秒后先检查一次，之后每 30 分钟检查一轮。
+///
+/// 只有「上游出现比 `last_applied_date` 更新的壁纸」时才会下载、合成并落地，
+/// 因此没有新图时几乎没有开销（一次清单请求 + 本地缓存）。开关来自
+/// `AppSettings::auto_update`，每轮循环重新读取，用户随时切换即时生效。
+fn spawn_auto_update(app: tauri::AppHandle) {
+    use std::time::Duration;
+
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        loop {
+            let enabled = {
+                let state = app.state::<settings::AppState>();
+                state.settings().auto_update
+            };
+            if enabled {
+                match commands::auto_update_once(&app).await {
+                    Ok(Some(result)) => {
+                        eprintln!("自动更新已应用：{}", result.output_path);
+                    }
+                    Ok(None) => {}
+                    Err(err) => eprintln!("自动更新失败：{err}"),
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        }
+    });
 }
 
 /// 系统托盘：打开主界面 / 立即切换壁纸 / 退出。

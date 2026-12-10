@@ -11,6 +11,39 @@ use crate::{autostart, compositor, fetcher, win_wallpaper};
 
 const MAX_LOGO_BYTES: usize = 8 * 1024 * 1024;
 
+/// 内置默认水印（沿用旧 C# 客户端的 `DefaultLogo.png`），编译期嵌入，
+/// 首次使用时释放到数据目录，用户未自选 LOGO 也能合成出带水印的壁纸。
+const DEFAULT_LOGO_BYTES: &[u8] = include_bytes!("../icons/logo-default.png");
+
+fn default_logo_path(cache_dir: &Path) -> PathBuf {
+    match cache_dir.parent() {
+        Some(dir) => dir.join("logo-default.png"),
+        None => cache_dir.join("logo-default.png"),
+    }
+}
+
+/// 把内置 LOGO 落盘（已存在且大小一致则跳过），返回本地路径。
+pub(crate) fn ensure_default_logo_on_disk(cache_dir: &Path) -> Result<PathBuf, AppError> {
+    let path = default_logo_path(cache_dir);
+    let up_to_date = std::fs::metadata(&path)
+        .map(|meta| meta.len() as usize == DEFAULT_LOGO_BYTES.len())
+        .unwrap_or(false);
+    if !up_to_date {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, DEFAULT_LOGO_BYTES)?;
+    }
+    Ok(path)
+}
+
+/// 返回内置默认 LOGO 的本地路径，供前端画布预览与首次配置使用。
+#[tauri::command]
+pub fn ensure_default_logo(state: State<'_, AppState>) -> Result<String, AppError> {
+    let path = ensure_default_logo_on_disk(&state.cache_dir)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// 拉取壁纸清单。`refresh = true` 时跳过本地缓存直连上游。
 #[tauri::command]
 pub async fn get_wallpapers(
@@ -42,7 +75,13 @@ pub async fn save_and_apply_wallpaper(
 ) -> Result<ApplyResult, AppError> {
     let client = state.client.clone();
     let cache_dir = state.cache_dir.clone();
-    apply_with_state(&client, &cache_dir, options).await
+    let date = options.wallpaper.date.clone();
+    let applied_desktop = options.set_desktop;
+    let result = apply_with_state(&client, &cache_dir, options).await?;
+    if applied_desktop {
+        record_applied_date(&state, &date);
+    }
+    Ok(result)
 }
 
 /// 托盘「立即切换壁纸」：取清单里最新一张 + 已保存的 LOGO 配置直接应用。
@@ -107,10 +146,32 @@ pub async fn load_settings(state: State<'_, AppState>) -> Result<AppSettings, Ap
 
 #[tauri::command]
 pub async fn save_settings(
-    settings: AppSettings,
+    mut settings: AppSettings,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
+    // `last_applied_date` 只由后端维护，前端保存设置时不覆盖它
+    if settings.last_applied_date.is_none() {
+        settings.last_applied_date = state.settings().last_applied_date;
+    }
     state.update_settings(settings)
+}
+
+/// 记录一次成功落地的壁纸日期，供自动更新做增量判断。
+fn record_applied_date(state: &AppState, date: &str) {
+    let mut settings = state.settings();
+    settings.last_applied_date = Some(date.to_string());
+    if let Err(err) = state.update_settings(settings) {
+        eprintln!("记录已应用壁纸日期失败：{err}");
+    }
+}
+
+fn snapshot(app: &AppHandle) -> (reqwest::Client, PathBuf, AppSettings) {
+    let state = app.state::<AppState>();
+    (
+        state.client.clone(),
+        state.cache_dir.clone(),
+        state.settings(),
+    )
 }
 
 /// 命令与托盘共用的核心流程。
@@ -131,7 +192,19 @@ pub(crate) async fn apply_with_state(
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    let logo = options.logo.clone();
+    let mut logo = options.logo.clone();
+    // 用户没选 LOGO 时回落到内置水印，保证「保存并生效」一定有水印
+    if logo.enabled
+        && logo
+            .logo_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    {
+        let fallback = ensure_default_logo_on_disk(cache_dir)?;
+        logo.logo_path = Some(fallback.to_string_lossy().to_string());
+    }
     let compose_source = source.clone();
     let compose_output = output.clone();
     let composed = tauri::async_runtime::spawn_blocking(move || {
@@ -169,31 +242,106 @@ pub(crate) async fn apply_with_state(
 }
 
 pub(crate) async fn quick_switch(app: &AppHandle) -> Result<ApplyResult, AppError> {
-    let (client, cache_dir, settings) = {
-        let state = app.state::<AppState>();
-        (
-            state.client.clone(),
-            state.cache_dir.clone(),
-            state.settings(),
-        )
-    };
+    let (client, cache_dir, settings) = snapshot(app);
+    let AppSettings {
+        logo,
+        sync_lock_screen,
+        catalog_url,
+        ..
+    } = settings;
 
-    let items = fetcher::load_catalog(&client, &cache_dir, &settings.catalog_url, false).await?;
+    let items = fetcher::load_catalog(&client, &cache_dir, &catalog_url, false).await?;
+    let latest = items
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::Other("壁纸清单为空".to_string()))?;
+    let date = latest.date.clone();
+
+    let result = apply_with_state(
+        &client,
+        &cache_dir,
+        ApplyOptions {
+            wallpaper: latest,
+            logo,
+            set_desktop: true,
+            set_lock_screen: sync_lock_screen,
+            output_path: None,
+        },
+    )
+    .await?;
+
+    record_applied_date(&app.state::<AppState>(), &date);
+    Ok(result)
+}
+
+/// 自动更新：强制刷新清单，仅当出现比 `last_applied_date` 更新的壁纸才落地。
+/// 返回 `None` 表示「已是最新，无需动作」。
+pub(crate) async fn auto_update_once(app: &AppHandle) -> Result<Option<ApplyResult>, AppError> {
+    let (client, cache_dir, settings) = snapshot(app);
+    let AppSettings {
+        logo,
+        sync_lock_screen,
+        catalog_url,
+        last_applied_date,
+        ..
+    } = settings;
+
+    let items = fetcher::load_catalog(&client, &cache_dir, &catalog_url, true).await?;
     let latest = items
         .into_iter()
         .next()
         .ok_or_else(|| AppError::Other("壁纸清单为空".to_string()))?;
 
-    apply_with_state(
+    if last_applied_date.as_deref() == Some(latest.date.as_str()) {
+        return Ok(None);
+    }
+    let date = latest.date.clone();
+
+    let result = apply_with_state(
         &client,
         &cache_dir,
         ApplyOptions {
             wallpaper: latest,
-            logo: settings.logo,
+            logo,
             set_desktop: true,
-            set_lock_screen: settings.sync_lock_screen,
+            set_lock_screen: sync_lock_screen,
             output_path: None,
         },
     )
-    .await
+    .await?;
+
+    record_applied_date(&app.state::<AppState>(), &date);
+    Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_default_logo_is_decodable() {
+        let image = image::load_from_memory(DEFAULT_LOGO_BYTES).expect("内置 LOGO 应可解码");
+        assert!(image.width() > 100, "内置 LOGO 宽度异常：{}", image.width());
+        assert!(image.height() > 50, "内置 LOGO 高度异常：{}", image.height());
+    }
+
+    #[test]
+    fn default_logo_released_to_data_dir() {
+        let root = std::env::temp_dir().join("ww_logo_release_test");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let path = ensure_default_logo_on_disk(&cache).unwrap();
+        assert!(path.exists(), "默认 LOGO 未落盘：{}", path.display());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len() as usize,
+            DEFAULT_LOGO_BYTES.len()
+        );
+        // 落在数据目录（cache 的上一级），而不是 cache 内部
+        assert_eq!(path.parent(), Some(cache.parent().unwrap()));
+
+        // 重复调用应幂等
+        let again = ensure_default_logo_on_disk(&cache).unwrap();
+        assert_eq!(path, again);
+    }
 }

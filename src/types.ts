@@ -37,6 +37,8 @@ export interface AppSettings {
   auto_start: boolean;
   auto_update: boolean;
   catalog_url: string;
+  /** 后端维护：最近一次成功应用到桌面的壁纸日期，前端只读不写 */
+  last_applied_date?: string | null;
 }
 
 export type WallpaperState = {

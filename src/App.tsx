@@ -38,9 +38,19 @@ export default function App() {
         setSyncLockScreen(settings.sync_lock_screen);
         setAutoUpdate(settings.auto_update);
         setCatalogUrl(settings.catalog_url || FALLBACK_CATALOG);
-        if (settings.logo.logo_path) {
+        let logoPath = settings.logo.logo_path;
+        if (!logoPath) {
+          // 用户从未选过 LOGO：回落到内置水印，界面立即有可拖拽的默认水印
           try {
-            const dataUrl = await api.readLogoDataUrl(settings.logo.logo_path);
+            logoPath = await api.ensureDefaultLogo();
+            if (!cancelled) setLogo((prev) => ({ ...prev, logo_path: logoPath }));
+          } catch {
+            logoPath = null;
+          }
+        }
+        if (logoPath) {
+          try {
+            const dataUrl = await api.readLogoDataUrl(logoPath);
             if (!cancelled) setLogoDataUrl(dataUrl);
           } catch {
             if (!cancelled) setStatus("上次使用的 LOGO 文件已不可读，请重新选择。");

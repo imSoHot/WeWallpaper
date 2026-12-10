@@ -83,6 +83,10 @@ pub struct AppSettings {
     pub auto_update: bool,
     #[serde(default = "default_catalog_url")]
     pub catalog_url: String,
+    /// 最近一次成功应用到桌面的壁纸日期（`YYYY-MM-DD`）。
+    /// 自动更新靠它判断「上游是否已有新图」，避免重复合成与重复写盘。
+    #[serde(default)]
+    pub last_applied_date: Option<String>,
 }
 
 pub fn default_catalog_url() -> String {
@@ -97,6 +101,7 @@ impl Default for AppSettings {
             auto_start: false,
             auto_update: true,
             catalog_url: default_catalog_url(),
+            last_applied_date: None,
         }
     }
 }

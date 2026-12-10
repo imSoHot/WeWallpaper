@@ -35,6 +35,11 @@ export function readLogoDataUrl(path: string): Promise<string> {
   return call<string>("read_logo_data_url", { path });
 }
 
+/** 内置默认 LOGO 落盘后返回本地路径，用户未自选时用它做水印。 */
+export function ensureDefaultLogo(): Promise<string> {
+  return call<string>("ensure_default_logo");
+}
+
 export function loadSettings(): Promise<AppSettings> {
   return call<AppSettings>("load_settings");
 }

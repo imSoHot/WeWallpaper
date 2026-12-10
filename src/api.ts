@@ -1,0 +1,44 @@
+import { invoke } from "@tauri-apps/api/core";
+
+import { mockInvoke } from "./devMock";
+import { isTauriRuntime } from "./runtime";
+import type { AppSettings, ApplyOptions, ApplyResult, WallpaperItem } from "./types";
+
+async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!isTauriRuntime()) {
+    return mockInvoke(command, args) as T;
+  }
+  return invoke<T>(command, args);
+}
+
+export function getWallpapers(refresh = false, limit?: number): Promise<WallpaperItem[]> {
+  return call<WallpaperItem[]>("get_wallpapers", { refresh, limit: limit ?? null });
+}
+
+export function saveAndApplyWallpaper(options: ApplyOptions): Promise<ApplyResult> {
+  return call<ApplyResult>("save_and_apply_wallpaper", { options });
+}
+
+export function quickSwitchNow(): Promise<ApplyResult> {
+  return call<ApplyResult>("quick_switch_now");
+}
+
+export function setAutoStart(enabled: boolean): Promise<boolean> {
+  return call<boolean>("set_auto_start", { enabled });
+}
+
+export function getAutoStart(): Promise<boolean> {
+  return call<boolean>("get_auto_start");
+}
+
+export function readLogoDataUrl(path: string): Promise<string> {
+  return call<string>("read_logo_data_url", { path });
+}
+
+export function loadSettings(): Promise<AppSettings> {
+  return call<AppSettings>("load_settings");
+}
+
+export function saveSettings(settings: AppSettings): Promise<void> {
+  return call<void>("save_settings", { settings });
+}

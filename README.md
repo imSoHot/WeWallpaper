@@ -5,7 +5,7 @@
 
 当前状态：**可编译、可运行**。前端通过 `tsc --noEmit` 与 `vite build`，Rust 侧通过 `cargo check --all-targets` 与 `cargo build --release`，已产出单文件可执行程序 `welleast-wallpaper.exe`（前端资源编译期嵌入，无需附带 `dist`）。
 
-> 已知限制：界面在 WebView2 中的实际渲染、以及「保存并生效」对桌面/锁屏的落地，尚未在作者环境中做过 GUI 验收（自动化会话桌面不可渲染，WebView2 在该会话内启动即崩溃）。需要在本机双击 exe 实测。
+> 宿主机端到端已验收（2026-12-10）：静默安装 → 启动（WebView2 子进程 6 个）→ 自动更新落地 → 合成 3840×2160 壁纸 → 注册表 `HKCU\Control Panel\Desktop\WallPaper` 指向合成图。唯一注意点：**别从受限会话/作业对象里拉起 exe**（会得到空白窗口），用资源管理器双击即可。
 
 ## 功能
 
@@ -22,6 +22,7 @@
 ---
 
 > 换机器/从零搭环境：见 [docs/迁移到新主机.md](docs/迁移到新主机.md)（环境前置、构建、验收清单与四个已知坑）。
+> 另一台机器上一键部署：`powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1`（自动盘点环境、拉代码、装依赖、编译、验收产物；加 `-Installer` 顺带打 NSIS 安装包）。
 
 ## 目录结构
 
